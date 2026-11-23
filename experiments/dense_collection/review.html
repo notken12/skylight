@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rare cloud review</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5d6673; --line: #dde1e6;
+  --accent: #2f6fdf; --real: #1f8a4c; --wrong: #c43d3d; --unsure: #b7791f; --chip: #eef1f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #98a2ae; --line: #2c333b;
+    --accent: #6d9eff; --real: #4cc27f; --wrong: #ef6b6b; --unsure: #e0a83e; --chip: #252c34;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+h1 { font-size: 17px; margin: 0 0 8px; }
+.stats { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+.stats b { color: var(--text); font-weight: 600; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+select, button { font: inherit; color: var(--text); background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+button { cursor: pointer; }
+.hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+main { padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+.card.real { border-color: var(--real); box-shadow: inset 0 0 0 1px var(--real); }
+.card.wrong { border-color: var(--wrong); box-shadow: inset 0 0 0 1px var(--wrong); opacity: .7; }
+.card.unsure { border-color: var(--unsure); box-shadow: inset 0 0 0 1px var(--unsure); }
+.card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--chip); cursor: zoom-in; display: block; }
+.meta { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; background: var(--chip); }
+.tag.type { font-weight: 600; }
+.tag.high { background: var(--accent); color: #fff; }
+.cam { font-weight: 600; font-size: 13px; }
+.sub { color: var(--muted); font-size: 12px; }
+.sky { font-size: 12.5px; }
+.verdicts { display: flex; gap: 6px; margin-top: 4px; }
+.verdicts button { flex: 1; padding: 4px 0; font-size: 12.5px; }
+.verdicts button.on[data-v="real"] { background: var(--real); color: #fff; border-color: var(--real); }
+.verdicts button.on[data-v="wrong"] { background: var(--wrong); color: #fff; border-color: var(--wrong); }
+.verdicts button.on[data-v="unsure"] { background: var(--unsure); color: #fff; border-color: var(--unsure); }
+#viewer { position: fixed; inset: 0; z-index: 5; background: rgba(0,0,0,.9); display: none; flex-direction: column; color: #eee; }
+#viewer.open { display: flex; }
+#viewer .stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 12px; }
+#viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+#viewer .bar { padding: 10px 16px 14px; background: #000; display: flex; flex-direction: column; gap: 6px; }
+#viewer .bar .row { justify-content: space-between; }
+#viewer .sub { color: #aab; }
+#viewer .verdicts { max-width: 460px; }
+#viewer .verdicts button { background: #222; color: #eee; border-color: #444; }
+.empty { color: var(--muted); padding: 40px 16px; text-align: center; grid-column: 1 / -1; }
+@media (max-width: 600px) { .hint { display: none; } main { padding: 12px; grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rare cloud review</h1>
+  <div class="stats" id="stats">Loading…</div>
+  <div class="filters">
+    <select id="type"></select>
+    <select id="confidence">
+      <option value="">Any confidence</option>
+      <option value="high">High confidence</option>
+      <option value="low">Low confidence</option>
+    </select>
+    <select id="status">
+      <option value="">Any review status</option>
+      <option value="todo">Not reviewed</option>
+      <option value="real">Marked real</option>
+      <option value="wrong">Marked wrong</option>
+      <option value="unsure">Marked unsure</option>
+    </select>
+    <select id="day"></select>
+    <button id="reload" type="button">Reload</button>
+    <span class="hint">Click an image to enlarge · ←/→ move · 1 real · 2 wrong · 3 unsure · 0 clear · Esc close</span>
+  </div>
+</header>
+<main id="grid"></main>
+<div id="viewer">
+  <div class="stage"><img id="big" alt=""></div>
+  <div class="bar">
+    <div class="row"><span id="vtitle" class="cam"></span><span id="vpos" class="sub"></span></div>
+    <div id="vsky" class="sky"></div>
+    <div id="vsub" class="sub"></div>
+    <div class="verdicts" id="vverdicts"></div>
+  </div>
+</div>
+<script>
+const RARE = "__rare__";
+let frames = [], reviews = {}, shown = [], current = -1;
+const $ = (id) => document.getElementById(id);
+
+function imageUrl(f) {
+  const i = f.key.lastIndexOf(".tar:");
+  const archive = f.key.slice(0, i + 4), member = f.key.slice(i + 5);
+  return `image?archive=${encodeURIComponent(archive)}&member=${encodeURIComponent(member)}`;
+}
+function verdict(f) { return reviews[f.key]?.verdict || ""; }
+function when(f) { return f.captured_at.replace("T", " ").slice(0, 16) + " UTC"; }
+function wind(f) {
+  const u = parseFloat(f.icon_eastward_wind_700hpa_ms), v = parseFloat(f.icon_northward_wind_700hpa_ms);
+  if (Number.isNaN(u) || Number.isNaN(v)) return "";
+  const speed = Math.hypot(u, v), from = (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360;
+  return `700 hPa wind ${speed.toFixed(0)} m/s from ${from.toFixed(0)}°`;
+}
+function details(f) {
+  return [f.provider, `${(+f.latitude).toFixed(2)}, ${(+f.longitude).toFixed(2)}`, `sun ${(+f.sun_elevation_degrees).toFixed(0)}°`,
+    wind(f), f.label_wave_texture === "True" ? "wave texture" : "", f.label_cap_cloud === "True" ? "cap cloud" : "",
+    `gate ${(+f.gate_score).toFixed(2)} (${f.selection})`, `pass ${f.pass_id}`].filter(Boolean).join(" · ");
+}
+function verdictButtons(f) {
+  const v = verdict(f);
+  return ["real", "wrong", "unsure"].map((name) =>
+    `<button type="button" data-v="${name}" class="${v === name ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</button>`).join("");
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function fillFilters() {
+  const typeSel = $("type"), prevType = typeSel.value || RARE;
+  const counts = {};
+  frames.forEach((f) => counts[f.label_type] = (counts[f.label_type] || 0) + 1);
+  const rareCount = frames.filter((f) => f.rare).length;
+  typeSel.innerHTML = `<option value="${RARE}">Rare types (${rareCount})</option><option value="">All labelled (${frames.length})</option>` +
+    Object.keys(counts).sort().map((t) => `<option value="${t}">${t} (${counts[t]})</option>`).join("");
+  typeSel.value = prevType;
+  const daySel = $("day"), prevDay = daySel.value;
+  const days = [...new Set(frames.map((f) => f.captured_at.slice(0, 10)))].sort().reverse();
+  daySel.innerHTML = `<option value="">All days</option>` + days.map((d) => `<option>${d}</option>`).join("");
+  daySel.value = prevDay;
+}
+
+function render() {
+  const type = $("type").value, conf = $("confidence").value, status = $("status").value, day = $("day").value;
+  shown = frames.filter((f) =>
+    (type === RARE ? f.rare : !type || f.label_type === type) &&
+    (!conf || f.label_confidence === conf) &&
+    (!day || f.captured_at.startsWith(day)) &&
+    (!status || (status === "todo" ? !verdict(f) : verdict(f) === status)));
+  const rare = frames.filter((f) => f.rare), done = rare.filter((f) => verdict(f));
+  const real = rare.filter((f) => verdict(f) === "real").length, wrong = rare.filter((f) => verdict(f) === "wrong").length;
+  $("stats").innerHTML = `<b>${rare.length}</b> rare calls in <b>${frames.length}</b> labelled frames · reviewed <b>${done.length}</b> ` +
+    `(<b>${real}</b> real, <b>${wrong}</b> wrong) · showing <b>${shown.length}</b>`;
+  $("grid").innerHTML = shown.length ? shown.map((f, i) => `
+    <div class="card ${verdict(f)}" data-i="${i}">
+      <img loading="lazy" src="${imageUrl(f)}" alt="${escapeHtml(f.label_type)} at ${escapeHtml(f.camera_name)}">
+      <div class="meta">
+        <div class="row"><span class="tag type">${escapeHtml(f.label_type)}</span><span class="tag ${f.label_confidence === "high" ? "high" : ""}">${escapeHtml(f.label_confidence)}</span><span class="sub">${when(f)}</span></div>
+        <div class="cam">${escapeHtml(f.camera_name)}</div>
+        <div class="sky">${escapeHtml(f.label_sky)}</div>
+        <div class="verdicts">${verdictButtons(f)}</div>
+      </div>
+    </div>`).join("") : `<div class="empty">No frames match these filters.</div>`;
+}
+
+async function load() {
+  const data = await (await fetch("api/frames")).json();
+  frames = data.frames; reviews = data.reviews;
+  fillFilters(); render();
+}
+
+async function setVerdict(f, v) {
+  const next = verdict(f) === v ? "" : v;
+  await fetch("api/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: f.key, verdict: next }) });
+  if (next) reviews[f.key] = { key: f.key, verdict: next }; else delete reviews[f.key];
+  const keep = current >= 0 ? f.key : null;
+  render();
+  if (keep !== null) { const i = shown.findIndex((s) => s.key === keep); i >= 0 ? openViewer(i) : closeViewer(); }
+}
+
+function openViewer(i) {
+  current = i; const f = shown[i];
+  $("big").src = imageUrl(f);
+  $("vtitle").textContent = `${f.label_type} (${f.label_confidence}) · ${f.camera_name}`;
+  $("vpos").textContent = `${i + 1} / ${shown.length} · ${when(f)}`;
+  $("vsky").textContent = f.label_sky;
+  $("vsub").textContent = details(f);
+  $("vverdicts").innerHTML = verdictButtons(f);
+  $("viewer").classList.add("open");
+}
+function closeViewer() { current = -1; $("viewer").classList.remove("open"); }
+
+$("grid").addEventListener("click", (e) => {
+  const card = e.target.closest(".card"); if (!card) return;
+  const f = shown[+card.dataset.i];
+  if (e.target.tagName === "IMG") openViewer(+card.dataset.i);
+  else if (e.target.dataset.v) setVerdict(f, e.target.dataset.v);
+});
+$("vverdicts").addEventListener("click", (e) => { if (e.target.dataset.v) setVerdict(shown[current], e.target.dataset.v); });
+$("viewer").addEventListener("click", (e) => { if (e.target.classList.contains("stage")) closeViewer(); });
+document.addEventListener("keydown", (e) => {
+  if (current < 0) return;
+  const keys = { "1": "real", "2": "wrong", "3": "unsure" };
+  if (e.key === "Escape") closeViewer();
+  else if (e.key === "ArrowRight" && current < shown.length - 1) openViewer(current + 1);
+  else if (e.key === "ArrowLeft" && current > 0) openViewer(current - 1);
+  else if (keys[e.key]) setVerdict(shown[current], keys[e.key]);
+  else if (e.key === "0" && verdict(shown[current])) setVerdict(shown[current], verdict(shown[current]));
+});
+["type", "confidence", "status", "day"].forEach((id) => $(id).addEventListener("change", render));
+$("reload").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>
