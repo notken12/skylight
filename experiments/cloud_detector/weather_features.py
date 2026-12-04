@@ -13,7 +13,6 @@ from backend.phenomena.event_geometry import EventCircle, enclosing_circle
 from backend.phenomena.icon_weather import (
     GRID_SHAPE,
     GRID_STEP,
-    ICON_BASE_URL,
     ICON_CACHE_DIR,
     NORTH,
     WEST,
@@ -24,6 +23,7 @@ from backend.phenomena.icon_weather import (
 )
 
 PRESSURE_LEVELS_HPA = (850, 700, 500)
+ICON_OPEN_DATA_URL = "https://opendata.dwd.de/weather/nwp/v1/m/icon/p"
 WGS84 = Geod(ellps="WGS84")
 
 type WeatherGrids = dict[str, NDArray[np.float32]]
@@ -33,17 +33,20 @@ type WeatherFeatures = dict[str, float | None]
 @dataclass(frozen=True)
 class IconField:
     column: str
-    directory: str
-    level_type: str
-    file_suffix: str
+    variable: str
+    pressure_level_hpa: int | None
     level: int
     short_name: str
 
     def url(self, cycle: datetime, forecast_hour: int) -> str:
+        level = (
+            ""
+            if self.pressure_level_hpa is None
+            else f"lvt1/100/lv1/{self.pressure_level_hpa * 100}/"
+        )
         return (
-            f"{ICON_BASE_URL}/{cycle:%H}/{self.directory}/"
-            f"icon_global_icosahedral_{self.level_type}_{cycle:%Y%m%d%H}_"
-            f"{forecast_hour:03d}_{self.file_suffix}.grib2.bz2"
+            f"{ICON_OPEN_DATA_URL}/{self.variable}/{level}"
+            f"r/{cycle:%Y-%m-%dT%H:%M}/s/PT{forecast_hour:03d}H00M.grib2"
         )
 
 
@@ -52,9 +55,8 @@ def pressure_field(
 ) -> IconField:
     return IconField(
         column=f"icon_{name}_{level}hpa_{unit}",
-        directory=directory,
-        level_type="pressure-level",
-        file_suffix=f"{level}_{directory.upper()}",
+        variable=directory.upper(),
+        pressure_level_hpa=level,
         level=level,
         short_name=short_name,
     )
@@ -63,9 +65,8 @@ def pressure_field(
 def cloud_cover_field(layer: str, directory: str, level: int) -> IconField:
     return IconField(
         column=f"icon_{layer}_cloud_cover_percent",
-        directory=directory,
-        level_type="single-level",
-        file_suffix=directory.upper(),
+        variable=directory.upper(),
+        pressure_level_hpa=None,
         level=level,
         short_name=directory.upper(),
     )
