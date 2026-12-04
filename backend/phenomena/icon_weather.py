@@ -122,7 +122,8 @@ def read_icon_field(
 ) -> tuple[NDArray[np.float32], datetime]:
     with TemporaryDirectory(prefix="skylight-icon-field-") as directory:
         path = Path(directory) / "field.grib2"
-        path.write_bytes(bz2.decompress(fetch(url)))
+        payload = fetch(url)
+        path.write_bytes(bz2.decompress(payload) if url.endswith(".bz2") else payload)
         with path.open("rb") as stream:
             message = codes_grib_new_from_file(stream)
             if message is None:
