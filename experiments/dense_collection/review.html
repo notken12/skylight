@@ -39,6 +39,8 @@ main { padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(au
 .cam { font-weight: 600; font-size: 13px; }
 .sub { color: var(--muted); font-size: 12px; }
 .sky { font-size: 12.5px; }
+.trig { font-size: 12px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 6px; }
+.trig a { color: var(--accent); }
 .verdicts { display: flex; gap: 6px; margin-top: 4px; }
 .verdicts button { flex: 1; padding: 4px 0; font-size: 12.5px; }
 .verdicts button.on[data-v="real"] { background: var(--real); color: #fff; border-color: var(--real); }
@@ -76,6 +78,12 @@ main { padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(au
       <option value="unsure">Marked unsure</option>
     </select>
     <select id="day"></select>
+    <select id="source">
+      <option value="">All sources</option>
+      <option value="dense">Dense panel</option>
+      <option value="storm">Storm triggers</option>
+      <option value="report">Social reports</option>
+    </select>
     <button id="reload" type="button">Reload</button>
     <span class="hint">Click an image to enlarge · ←/→ move · 1 real · 2 wrong · 3 unsure · 0 clear · Esc close</span>
   </div>
@@ -87,6 +95,7 @@ main { padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(au
     <div class="row"><span id="vtitle" class="cam"></span><span id="vpos" class="sub"></span></div>
     <div id="vsky" class="sky"></div>
     <div id="vsub" class="sub"></div>
+    <div id="vtrig" class="sub"></div>
     <div class="verdicts" id="vverdicts"></div>
   </div>
 </div>
@@ -95,11 +104,7 @@ const RARE = "__rare__";
 let frames = [], reviews = {}, shown = [], current = -1;
 const $ = (id) => document.getElementById(id);
 
-function imageUrl(f) {
-  const i = f.key.lastIndexOf(".tar:");
-  const archive = f.key.slice(0, i + 4), member = f.key.slice(i + 5);
-  return `image?archive=${encodeURIComponent(archive)}&member=${encodeURIComponent(member)}`;
-}
+function imageUrl(f) { return f.image; }
 function verdict(f) { return reviews[f.key]?.verdict || ""; }
 function when(f) { return f.captured_at.replace("T", " ").slice(0, 16) + " UTC"; }
 function wind(f) {
@@ -108,10 +113,16 @@ function wind(f) {
   const speed = Math.hypot(u, v), from = (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360;
   return `700 hPa wind ${speed.toFixed(0)} m/s from ${from.toFixed(0)}°`;
 }
+function trigger(f) {
+  if (f.source === "dense") return "";
+  const what = f.source === "report" ? `Report of ${escapeHtml(f.trigger_cloud_type)}` : "Storm";
+  const link = f.trigger_url ? ` <a href="${encodeURI(f.trigger_url)}" target="_blank" rel="noopener noreferrer">post</a>` : "";
+  return `<div class="trig">${what} · ${escapeHtml(f.trigger_detail)} · camera ${escapeHtml(f.distance_km)} km away${link}</div>`;
+}
 function details(f) {
   return [f.provider, `${(+f.latitude).toFixed(2)}, ${(+f.longitude).toFixed(2)}`, `sun ${(+f.sun_elevation_degrees).toFixed(0)}°`,
     wind(f), f.label_wave_texture === "True" ? "wave texture" : "", f.label_cap_cloud === "True" ? "cap cloud" : "",
-    `gate ${(+f.gate_score).toFixed(2)} (${f.selection})`, `pass ${f.pass_id}`].filter(Boolean).join(" · ");
+    f.gate_score ? `gate ${(+f.gate_score).toFixed(2)} (${f.selection})` : `${f.selection} trigger`, `pass ${f.pass_id}`].filter(Boolean).join(" · ");
 }
 function verdictButtons(f) {
   const v = verdict(f);
@@ -135,11 +146,12 @@ function fillFilters() {
 }
 
 function render() {
-  const type = $("type").value, conf = $("confidence").value, status = $("status").value, day = $("day").value;
+  const type = $("type").value, conf = $("confidence").value, status = $("status").value, day = $("day").value, source = $("source").value;
   shown = frames.filter((f) =>
     (type === RARE ? f.rare : !type || f.label_type === type) &&
     (!conf || f.label_confidence === conf) &&
     (!day || f.captured_at.startsWith(day)) &&
+    (!source || f.source === source) &&
     (!status || (status === "todo" ? !verdict(f) : verdict(f) === status)));
   const rare = frames.filter((f) => f.rare), done = rare.filter((f) => verdict(f));
   const real = rare.filter((f) => verdict(f) === "real").length, wrong = rare.filter((f) => verdict(f) === "wrong").length;
@@ -152,6 +164,7 @@ function render() {
         <div class="row"><span class="tag type">${escapeHtml(f.label_type)}</span><span class="tag ${f.label_confidence === "high" ? "high" : ""}">${escapeHtml(f.label_confidence)}</span><span class="sub">${when(f)}</span></div>
         <div class="cam">${escapeHtml(f.camera_name)}</div>
         <div class="sky">${escapeHtml(f.label_sky)}</div>
+        ${trigger(f)}
         <div class="verdicts">${verdictButtons(f)}</div>
       </div>
     </div>`).join("") : `<div class="empty">No frames match these filters.</div>`;
@@ -179,6 +192,7 @@ function openViewer(i) {
   $("vpos").textContent = `${i + 1} / ${shown.length} · ${when(f)}`;
   $("vsky").textContent = f.label_sky;
   $("vsub").textContent = details(f);
+  $("vtrig").innerHTML = trigger(f);
   $("vverdicts").innerHTML = verdictButtons(f);
   $("viewer").classList.add("open");
 }
@@ -201,7 +215,7 @@ document.addEventListener("keydown", (e) => {
   else if (keys[e.key]) setVerdict(shown[current], keys[e.key]);
   else if (e.key === "0" && verdict(shown[current])) setVerdict(shown[current], verdict(shown[current]));
 });
-["type", "confidence", "status", "day"].forEach((id) => $(id).addEventListener("change", render));
+["type", "confidence", "status", "day", "source"].forEach((id) => $(id).addEventListener("change", render));
 $("reload").addEventListener("click", load);
 load();
 </script>

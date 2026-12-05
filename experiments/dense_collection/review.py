@@ -13,15 +13,17 @@ from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
 from experiments.cloud_detector.live_log import RARE_VISION_TYPES
 from experiments.dense_collection.r2 import R2Store
 
 DENSE_DIR = Path(os.environ.get("SKYLIGHT_DENSE_DIR", "output/dense"))
+TRIGGERS_DIR = Path(os.environ.get("SKYLIGHT_TRIGGERS_DIR", "output/rare_triggers"))
 CACHE_DIR = Path.home() / ".cache" / "skylight-review"
 REVIEWS_FILE = Path.home() / ".local" / "share" / "skylight-review" / "reviews.jsonl"
 VERDICTS = frozenset({"real", "wrong", "unsure", ""})
@@ -74,8 +76,43 @@ def labelled_frames() -> list[dict[str, Any]]:
                 }
                 frame["key"] = frame_key(row)
                 frame["rare"] = row["label_type"] in RARE_VISION_TYPES
+                frame["source"] = "dense"
+                frame["image"] = "image?" + urlencode(
+                    {
+                        "archive": row["labelled_archive"],
+                        "member": row["labelled_member"],
+                    }
+                )
                 frames.append(frame)
-    frames.sort(key=lambda frame: frame["captured_at"], reverse=True)
+    return frames
+
+
+def trigger_frames() -> list[dict[str, Any]]:
+    frames = []
+    for log in sorted(TRIGGERS_DIR.glob("frames_*.csv")):
+        with log.open(newline="") as handle:
+            for row in csv.DictReader(handle):
+                if not row["label_type"]:
+                    continue
+                frame: dict[str, Any] = {
+                    field: row.get(field, "") for field in FRAME_FIELDS
+                }
+                frame |= {
+                    "pass_id": row["run_id"],
+                    "provider": row["network"],
+                    "latitude": row["camera_latitude"],
+                    "longitude": row["camera_longitude"],
+                    "selection": row["trigger_kind"],
+                    "key": f"triggers:{row['view_path']}",
+                    "rare": row["label_type"] in RARE_VISION_TYPES,
+                    "source": row["trigger_kind"],
+                    "image": "trigger-image?" + urlencode({"path": row["view_path"]}),
+                    "trigger_detail": row["trigger_detail"],
+                    "trigger_url": row["trigger_url"],
+                    "trigger_cloud_type": row["trigger_cloud_type"],
+                    "distance_km": row["distance_km"],
+                }
+                frames.append(frame)
     return frames
 
 
@@ -118,7 +155,9 @@ def archive_members(key: str) -> dict[str, tuple[int, int]]:
 
 @app.get("/api/frames")
 def frames() -> dict[str, Any]:
-    return {"frames": labelled_frames(), "reviews": read_reviews()}
+    frames = labelled_frames() + trigger_frames()
+    frames.sort(key=lambda frame: frame["captured_at"], reverse=True)
+    return {"frames": frames, "reviews": read_reviews()}
 
 
 @app.get("/image")
@@ -137,6 +176,15 @@ def image(archive: str, member: str) -> Response:
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=86400"},
     )
+
+
+@app.get("/trigger-image")
+def trigger_image(path: str) -> FileResponse:
+    runs = (TRIGGERS_DIR / "runs").resolve()
+    image = (TRIGGERS_DIR / path).resolve()
+    if not image.is_relative_to(runs) or image.suffix != ".jpg" or not image.is_file():
+        raise HTTPException(404, "no such trigger image")
+    return FileResponse(image, media_type="image/jpeg")
 
 
 @app.post("/api/review")
